@@ -1174,6 +1174,9 @@ class video_encoder{
         if(!self::issetAndType($options, "recursive", "boolean")){
             $options['recursive'] = false;
         }
+        if(!self::issetAndType($options, "overwrite", "boolean")){
+            $options['overwrite'] = false;
+        }
         if(!self::issetAndType($options, "videoTypes", "list")){
             $options['videoTypes'] = ["mp4","mov","mkv","avi"];
         }
@@ -1217,19 +1220,6 @@ class video_encoder{
                 continue;
             }
 
-            $videoInfo = self::getVideoInfo($file);
-            if(!isset($videoInfo['format']['filename']) || !isset($videoInfo['format']['bit_rate']) || !isset($videoInfo['streams'])){
-                mklog(2,"FolderEncode: " . $file . " is broken or unreadable, skipping");
-                continue;
-            }
-
-            if(self::issetAndType($options, "filter", "string")){
-                if(!self::matchFilter($videoInfo, $options['filter'])){
-                    mklog(1,"FolderEncode: Skipping (filter) " . $file);
-                    continue;
-                }
-            }
-
             $options['outExtension'] = strtolower($options['outExtension']);
 
             $fileExtenstion = strtolower(pathinfo($file, PATHINFO_EXTENSION));
@@ -1250,6 +1240,24 @@ class video_encoder{
                 'delsource' => $options['deleteSource'],
                 'original' => $file
             ];
+
+            if(file_exists($info['outfile']) && !$options['overwrite']){
+                mklog(2, "FolderEncode: Cannot replace $file");
+                continue;
+            }
+
+            $videoInfo = self::getVideoInfo($file);
+            if(!isset($videoInfo['format']['filename']) || !isset($videoInfo['format']['bit_rate']) || !isset($videoInfo['streams'])){
+                mklog(2,"FolderEncode: " . $file . " is broken or unreadable, skipping");
+                continue;
+            }
+
+            if(self::issetAndType($options, "filter", "string")){
+                if(!self::matchFilter($videoInfo, $options['filter'])){
+                    mklog(1,"FolderEncode: Skipping (filter) " . $file);
+                    continue;
+                }
+            }
 
             $fileInputOptions = $inputOptions;
             $fileInputOptions[0]['path'] = $file;

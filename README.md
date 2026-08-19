@@ -135,6 +135,7 @@ Each stream is an array that has to contain at least a type and source.
 - **destPrefix**: String, a prefix for the destination folder path.
 - **destSuffix**: String, a suffix for the destination folder path.
 - **recursive**: Boolean, weather to recursively glob the source folder.
+- **overwrite**: Boolean, weather to overwrite existing media.
 - **videoTypes**: Array, a list of file extensions to select input files, default of ["mp4","mov","mkv","avi"].
 - **outExtension**: String, the file extension all output files should have, can be set to "same" to retain the source file extension, default of "same".
 - **deleteSource**: Boolean, weather to delete the source after a successful encode.
