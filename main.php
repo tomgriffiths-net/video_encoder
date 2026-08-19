@@ -1241,7 +1241,7 @@ class video_encoder{
                 'original' => $file
             ];
 
-            if(file_exists($info['outfile']) && !$options['overwrite']){
+            if(file_exists($info['outfolder'] . "/" . $info['outfile']) && !$options['overwrite']){
                 mklog(2, "FolderEncode: Cannot replace $file");
                 continue;
             }
