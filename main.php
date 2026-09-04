@@ -1382,7 +1382,7 @@ class video_encoder{
      */
     public static function isMedia(string $path):bool{
         $info = self::getVideoInfo($path);
-        return (is_array($info) && isset($info['format']['duration']));
+        return (is_array($info) && isset($info['format']));
     }
     /**
      * Uses ffprobe to get a videos information (-show_format -show_streams).
