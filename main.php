@@ -839,23 +839,12 @@ class video_encoder{
                     $arguments[] = "-c:v:" . $stream['typeIndex'];
                     $arguments[] = $stream['encoder'];
 
-                    if(self::issetAndType($videoFormats['qualityExtraOptions'] ?? [], $stream['encoder'], "list")){
-                        foreach($videoFormats['qualityExtraOptions'][$stream['encoder']] as $extraSetting){
-                            if(substr($extraSetting,0,1) === "-"){
-                                $arguments[] = $extraSetting . ":v:" . $stream['typeIndex'];
-                            }
-                            else{
-                                $arguments[] = $extraSetting;
-                            }
-                        }
-                    }
                     if(self::issetAndType($stream, "maxRate", "integer")){
                         $arguments[] = "-maxrate:v:" . $stream['typeIndex'];
                         $arguments[] = $stream['maxRate'] . "k";
                         $arguments[] = "-bufsize:v:" . $stream['typeIndex'];
                         $arguments[] = $stream['maxRate']*2 . "k";
                     }
-
                     if(self::issetAndType($stream, "speed", "string") && in_array(strtolower($stream['speed']), ["slower","slow","medium","fast","faster"])){
                         $stream['speed'] = strtolower($stream['speed']);
 
@@ -927,29 +916,45 @@ class video_encoder{
                         }
                     }
 
-                    if(self::issetAndType($stream, "quality", "numeric")){
-                        $stream['quality'] = floatval($stream['quality']);
+                    if(self::issetAndType($stream, "bitrate", "integer")){
+                        $arguments[] = "-b:v:" . $stream['typeIndex'];
+                        $arguments[] = $stream['bitrate'] . "k";
+                    }
+                    else{
+                        if(self::issetAndType($stream, "quality", "numeric")){
+                            $stream['quality'] = floatval($stream['quality']);
 
-                        if(!self::issetAndType($stream, "speed", "string") || !in_array(strtolower($stream['speed']), ["slower","slow","medium","fast","faster"])){
-                            $stream['speed'] = "medium";
-                        }
+                            if(!self::issetAndType($stream, "speed", "string") || !in_array(strtolower($stream['speed']), ["slower","slow","medium","fast","faster"])){
+                                $stream['speed'] = "medium";
+                            }
 
-                        $qualitySetting = "crf";
-                        if(self::issetAndType($videoFormats['notCrfEncoders'] ?? [], $stream['encoder'], "string")){
-                            $qualitySetting = $videoFormats['notCrfEncoders'][$stream['encoder']];
+                            $qualitySetting = "crf";
+                            if(self::issetAndType($videoFormats['notCrfEncoders'] ?? [], $stream['encoder'], "string")){
+                                $qualitySetting = $videoFormats['notCrfEncoders'][$stream['encoder']];
+                            }
+                            $qualitySettingValue = self::targetVmafToCrf($stream['encoder'], $stream['speed'], $stream['quality']);
+                            if($qualitySettingValue === null){
+                                mklog(3, "Could not find quality information for encoder " . $stream['encoder'] . " at speed " . $stream['speed']);
+                                return false;
+                            }
+                            if(self::issetAndType($videoFormats, "integerQualitySetting", "list")){
+                                if(in_array($stream['encoder'], $videoFormats['integerQualitySetting'])){
+                                    $qualitySettingValue = round($qualitySettingValue);
+                                }
+                            }
+                            $arguments[] = "-$qualitySetting:" . $stream['type'] . ":" . $stream['typeIndex'];
+                            $arguments[] = $qualitySettingValue;
                         }
-                        $qualitySettingValue = self::targetVmafToCrf($stream['encoder'], $stream['speed'], $stream['quality']);
-                        if($qualitySettingValue === null){
-                            mklog(3, "Could not find quality information for encoder " . $stream['encoder'] . " at speed " . $stream['speed']);
-                            return false;
-                        }
-                        if(self::issetAndType($videoFormats, "integerQualitySetting", "list")){
-                            if(in_array($stream['encoder'], $videoFormats['integerQualitySetting'])){
-                                $qualitySettingValue = round($qualitySettingValue);
+                        if(self::issetAndType($videoFormats['qualityExtraOptions'] ?? [], $stream['encoder'], "list")){
+                            foreach($videoFormats['qualityExtraOptions'][$stream['encoder']] as $extraSetting){
+                                if(substr($extraSetting,0,1) === "-"){
+                                    $arguments[] = $extraSetting . ":v:" . $stream['typeIndex'];
+                                }
+                                else{
+                                    $arguments[] = $extraSetting;
+                                }
                             }
                         }
-                        $arguments[] = "-$qualitySetting:" . $stream['type'] . ":" . $stream['typeIndex'];
-                        $arguments[] = $qualitySettingValue;
                     }
 
                     foreach(['range'=>'color_range', 'colorSpace'=>'colorspace', 'colorPrimaries'=>'color_primaries', 'gamma'=>'color_trc'] as $thingName => $thingFFName){

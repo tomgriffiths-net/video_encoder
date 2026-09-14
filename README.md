@@ -107,6 +107,7 @@ Each stream is an array that has to contain at least a type and source.
 - **encoder**: String, an automatic encoder selection override, passed to -c:x:n in ffmpeg command.
 - **maxRate**: Integer, the maximum bitrate in kilobits per second.
 - **quality**: Integer/Float, a desired VMAF score for the output stream.
+- **bitrate**: Integer, to encode a video in constant bitrate mode set this to the kilobits per second you want, overwrites the quality setting.
 - **speed**: String, either slower, slow, medium, fast, faster.
 - **range**: String, sets the range metadata for the video stream.
 - **colorSpace**: String, sets the color space metadata for the video stream.
