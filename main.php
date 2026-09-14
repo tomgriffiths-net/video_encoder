@@ -1276,7 +1276,7 @@ class video_encoder{
                 $functionString .= "unserialize(base64_decode('" . base64_encode(serialize($encodeOptions))    . "')));";
 
                 $finishFunctionString = "video_encoder::afterFolderEncode(";
-                $finishFunctionString .= '$jobData[\'return\'],';
+                $finishFunctionString .= '$jobReturn,';
                 $finishFunctionString .= "unserialize(base64_decode('" . base64_encode(serialize($info)) . "')));";
 
                 $conductorJob = conductor_client::addJob($functionString, ['video_encoder'=>0], $finishFunctionString, null, $options['conductor']['ip'], $options['conductor']['port']);
