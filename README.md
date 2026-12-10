@@ -25,7 +25,7 @@ Names and values can be surrounded with quotes to stop spaces seperating them.
 | cut/c               | - Source file path.<br> - Destination file path.                                               |                                                                                      | **start/s** The start time to start the output from in the input file.<br> **duration/d** The duration of the output video. | Cuts a video for any start time and/or duration without relying on keyframes.                                                               |
 | cutfolder/cf        | - Source folder path.<br> - Destination folder path.                                           | **recursive/r** Weather to recursively glob the source folder.                       | **start/s** The start time to start the output from in the input file.<br> **duration/d** The duration of the output video. | Cuts a video for any start time and/or duration without relying on keyframes for a folder.                                                  |
 | getbitrate/gb       | - Source file path.                                                                            |                                                                                      |                                                                                                                             | Gets a media files total bitrate in Kbps.                                                                                                   |
-| vmaf2crf/v2c        | - Encoder name.<br> - ve encoder speed preset.<br> - Target VMAF (40 < x <= 100).              |                                                                                      |                                                                                                                             | Takes an encoder name and video_encoder encoder speed preset and returns the crf / crf like quality number required to reach a target VMAF. |
+| vmaf2crf/v2c        | - Encoder name.<br> - ve encoder speed preset.<br> - Target VMAF (40 < x <= 100).<br> - Optional resolution, 1080, 2160 or WIDTHxHEIGHT (default 1080). |                                                                                      |                                                                                                                             | Takes an encoder name and video_encoder encoder speed preset and returns the crf / crf like quality number required to reach a target VMAF, and the bitrate and encoding speed to expect. |
 
 # encodeVideo Options
 - **preset**: A preset to use to fill out unspecified data, this only edits the options array.
@@ -106,7 +106,7 @@ Each stream is an array that has to contain at least a type and source.
 - **format**: String, the output format for the video, video_encoder then automatically selects an appropriate encoder, can be set to copy to copy the source stream information.
 - **encoder**: String, an automatic encoder selection override, passed to -c:x:n in ffmpeg command.
 - **maxRate**: Integer, the maximum bitrate in kilobits per second.
-- **quality**: Integer/Float, a desired VMAF score for the output stream.
+- **quality**: Integer/Float, a desired VMAF score for the output stream. The quality number is picked from the average VMAF of test clips encoded at each setting (files/videoEncoderQuality.json), using the results measured at 1080p or 2160p, whichever is closest to the size the stream is encoded at.
 - **bitrate**: Integer, to encode a video in constant bitrate mode set this to the kilobits per second you want, overwrites the quality setting.
 - **speed**: String, either slower, slow, medium, fast, faster.
 - **range**: String, sets the range metadata for the video stream.
@@ -149,3 +149,10 @@ Each stream is an array that has to contain at least a type and source.
 - **copyFilesToLocal**: Boolean, default of false, specifies weather to allow copying video files to and from temporary local storage when encoding a video.
 - **allowNVDEC**: Boolean, weather to allow Nvidia accelerated decoding if available.
 - **allowNVENC**: Boolean, weather to allow Nvidia accelerated encoding if available.
+
+# Quality results
+files/videoEncoderQuality.json holds, for each tested resolution (1080 and 2160), encoder, speed preset and quality number, the average of the test clips:
+- **vmaf**: The average VMAF score.
+- **bitrate**: The average bitrate in kilobits per second.
+- **speed**: The average encoding speed, 1 being real time.
+The tests were run on Ffmpeg 8.1.1-full on Windows 11 Pro with an AMD Ryzen 9 9900X and Nvidia RTX 5070Ti.

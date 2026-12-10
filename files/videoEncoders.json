@@ -16,7 +16,8 @@
         },
         "av1": {
             "cpu": "libsvtav1",
-            "nvenc": "av1_nvenc"
+            "nvenc": "av1_nvenc",
+            "other": ["libaom-av1"]
         },
         "vp9": {
             "cpu": "libvpx-vp9"
@@ -30,5 +31,5 @@
         "hevc_nvenc": "cq",
         "av1_nvenc": "cq"
     },
-    "integerQualitySetting": ["libvpx-vp9"]
+    "integerQualitySetting": ["libvpx-vp9","libaom-av1"]
 }

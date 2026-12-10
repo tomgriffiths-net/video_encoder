@@ -25,8 +25,14 @@ class video_encoder{
         $commandName = strtolower(array_shift($command['args']));
 
         if(in_array($commandName, ['help','h'])){
-            echo "Openning https://github.com/tomgriffiths-net/video_encoder\n";
-            exec('start "" "https://github.com/tomgriffiths-net/video_encoder"');
+            $url = "https://github.com/tomgriffiths-net/video_encoder";
+            echo "See " . $url . "\n";
+            if(PHP_OS_FAMILY === 'Windows'){
+                exec('start "" ' . cmd::arg($url));
+            }
+            elseif(getenv('DISPLAY') !== false && cmd::which('xdg-open') !== null){
+                exec('xdg-open ' . escapeshellarg($url) . ' > /dev/null 2>&1 &');
+            }
         }
         elseif(in_array($commandName, ['mediainfo','mi'])){
             if(!isset($command['args'][0])){
@@ -262,7 +268,7 @@ class video_encoder{
                 $startTime = $command['params']['start'];
             }
             $startTime = floatval($startTime);
-            if($startTime === 0){
+            if($startTime == 0){
                 $startTime = false;
             }
 
@@ -273,7 +279,7 @@ class video_encoder{
                 $duration = $command['params']['duration'];
             }
             $duration = floatval($duration);
-            if($duration === 0){
+            if($duration == 0){
                 $duration = false;
             }
 
@@ -326,9 +332,24 @@ class video_encoder{
                 return;
             }
 
-            $crf = self::targetVmafToCrf($command['args'][0], $command['args'][1], $vmaf);
+            // Optional resolution: a table name like 1080 or 2160, or WIDTHxHEIGHT.
+            $resolution = "1080";
+            if(isset($command['args'][3]) && $command['args'][3] !== ""){
+                if(preg_match('/^(\d+)x(\d+)$/i', $command['args'][3], $m)){
+                    $resolution = self::qualityResolution((int) $m[1], (int) $m[2]);
+                }
+                elseif(ctype_digit($command['args'][3])){
+                    $resolution = $command['args'][3];
+                }
+                else{
+                    echo "Error: Invalid resolution, use for example 1080, 2160 or 1280x720\n";
+                    return;
+                }
+            }
+
+            $crf = self::targetVmafToCrf($command['args'][0], $command['args'][1], $vmaf, $resolution);
             if(!is_float($crf)){
-                echo "Failed to get crf to generate vmaf " . $vmaf . " for encoder " . $command['args'][0] . " at speed preset " . $command['args'][1] . "\n";
+                echo "Failed to get crf to generate vmaf " . $vmaf . " for encoder " . $command['args'][0] . " at speed preset " . $command['args'][1] . " for resolution " . $resolution . "\n";
                 return;
             }
 
@@ -345,6 +366,11 @@ class video_encoder{
             }
 
             echo $crf . "\n";
+
+            $estimate = self::qualityEstimate($command['args'][0], $command['args'][1], $crf, $resolution);
+            if(is_array($estimate)){
+                echo "Expect about " . round($estimate['bitrate'] / 1000, 1) . " Mbps, encoding at " . round($estimate['speed'], 2) . "x real time, for " . $resolution . "p (averages from the test clips and test computer)\n";
+            }
         }
         else{
             echo "Invalid command, see https://github.com/tomgriffiths-net/video_encoder or type 'video_encoder help' for help.\n";
@@ -513,7 +539,7 @@ class video_encoder{
 
             if(!is_array($output) || !self::issetAndType($output, "path", "string")){
                 mklog(2, "Output $outputNumber has no path, ignoring output");
-                unset($output[$outputNumber]);
+                unset($outputs[$outputNumber]);
                 continue;
             }
 
@@ -541,13 +567,14 @@ class video_encoder{
                 }
                 if(empty($fileFormat)){
                     mklog(2, "No file format information available for output $outputNumber, ignoring output");
+                    unset($outputs[$outputNumber]);
                     continue;
                 }
             }
 
             if(!self::issetAndType($output, "streams", "list")){
                 mklog(2, "Output $outputNumber has no streams list, ignoring output");
-                unset($output[$outputNumber]);
+                unset($outputs[$outputNumber]);
                 continue;
             }
 
@@ -781,7 +808,29 @@ class video_encoder{
                 }
                 elseif($stream['type'] === "v"){
                     if(!self::issetAndType($stream, "format", "string")){
-                        $stream['format'] = ($fileFormat === "webm" ? "av1" : "h264");
+                        if(self::issetAndType($stream, "encoder", "string")){
+                            foreach($videoFormats['formatToEncoder'] as $format => $encoders){
+                                if(($encoders['cpu'] ?? "") === $stream['encoder']){
+                                    $stream['format'] = $format;
+                                    break;
+                                }
+                                if(($encoders['nvenc'] ?? "") === $stream['encoder']){
+                                    $stream['format'] = $format;
+                                    break;
+                                }
+                                
+                                foreach(($encoders['other'] ?? []) as $otherEncoder){
+                                    if($otherEncoder === $stream['encoder']){
+                                        $stream['format'] = $format;
+                                        break 2;
+                                    }
+                                }
+                            }
+                        }
+                        
+                        if(!self::issetAndType($stream, "format", "string")){
+                            $stream['format'] = ($fileFormat === "webm" ? "av1" : "h264");
+                        }
                     }
 
                     if($stream['format'] === "copy"){
@@ -790,6 +839,10 @@ class video_encoder{
                         continue;
                     }
 
+                    // The size the stream is encoded at, for NVENC's size limits and picking the quality results to use.
+                    $sourceStreamInfo = is_array($stream['source']) ? ($inputInfos[$stream['source'][0]]['streams']['v'][$stream['source'][1]] ?? null) : null;
+                    [$outWidth, $outHeight] = self::outputSize($stream, is_array($sourceStreamInfo) ? $sourceStreamInfo : null);
+
                     if(isset($videoFormats['nicknames'][$stream['format']])){
                         $stream['format'] = $videoFormats['nicknames'][$stream['format']];
                     }
@@ -797,20 +850,11 @@ class video_encoder{
                     if(!self::issetAndType($stream, "encoder", "string")){
                         if(self::issetAndType($options, "allowNVENC", "boolean") && $options['allowNVENC'] && self::$nvCapabilities && settings::read("allowNVENC")){
                             if(isset($videoFormats['formatToEncoder'][$stream['format']]['nvenc']) && isset(self::$nvCapabilities['encode'][$stream['format']])){
-                                $sourceInfo = null;
-                                if(is_array($stream['source'])){
-                                    $sourceInfo = $inputInfos[$stream['source'][0]]['streams'][$stream['type']][$stream['source'][1]];
-                                }
-                                $eventuals = [];
-
-                                foreach(['pixFmt'=>'string', 'width'=>'integer', 'height'=>'integer'] as $checkName => $checkType){
-                                    if(self::issetAndType($stream, $checkName, $checkType)){
-                                        $eventuals[$checkName] = $stream[$checkName];
-                                    }
-                                    else{
-                                        $eventuals[$checkName] = $sourceInfo[($checkName === "pixFmt" ? "pix_fmt" : $checkName)] ?? null;
-                                    }
-                                }
+                                $eventuals = [
+                                    'pixFmt' => self::issetAndType($stream, "pixFmt", "string") ? $stream['pixFmt'] : ($sourceStreamInfo['pix_fmt'] ?? null),
+                                    'width' => $outWidth,
+                                    'height' => $outHeight
+                                ];
 
                                 $nvencCaps= self::$nvCapabilities['encode'][$stream['format']];
 
@@ -848,7 +892,7 @@ class video_encoder{
                     if(self::issetAndType($stream, "speed", "string") && in_array(strtolower($stream['speed']), ["slower","slow","medium","fast","faster"])){
                         $stream['speed'] = strtolower($stream['speed']);
 
-                        $videoPresets = json::readFile("packages/video_encoder/files/videoEncoderPresets.json");
+                        $videoPresets = json::readFile(self::filesPath("videoEncoderPresets.json"));
                         if(!is_array($videoPresets) || !isset($videoPresets[$stream['encoder']][$stream['speed']]) || !is_string($videoPresets[$stream['encoder']][$stream['speed']])){
                             mklog(3, "Could not find speed preset information for encoder " . $stream['encoder'] . " at speed " . $stream['speed']);
                             return false;
@@ -932,7 +976,8 @@ class video_encoder{
                             if(self::issetAndType($videoFormats['notCrfEncoders'] ?? [], $stream['encoder'], "string")){
                                 $qualitySetting = $videoFormats['notCrfEncoders'][$stream['encoder']];
                             }
-                            $qualitySettingValue = self::targetVmafToCrf($stream['encoder'], $stream['speed'], $stream['quality']);
+                            $qualityResolution = self::qualityResolution($outWidth ?? 1920, $outHeight ?? 1080);
+                            $qualitySettingValue = self::targetVmafToCrf($stream['encoder'], $stream['speed'], $stream['quality'], $qualityResolution);
                             if($qualitySettingValue === null){
                                 mklog(3, "Could not find quality information for encoder " . $stream['encoder'] . " at speed " . $stream['speed']);
                                 return false;
@@ -1004,7 +1049,7 @@ class video_encoder{
 
             if(empty($output['streams'])){
                 mklog(2, "Output $outputNumber has no valid streams, ignoring output");
-                unset($output[$outputNumber]);
+                unset($outputs[$outputNumber]);
                 continue;
             }
 
@@ -1126,7 +1171,7 @@ class video_encoder{
         $conductorJob = conductor_client::addJob($functionString, ['video_encoder'=>0], null, null, $conductorIp, $conductorPort);
         if(is_string($conductorJob)){
             mklog(1,'Added job ' . $conductorJob . ' to conductor ' . $conductorIp . ':' . $conductorPort);
-            return true;
+            return $conductorJob;
         }
         else{
             mklog(2,'Failed to add job to conductor ' . $conductorIp . ':' . $conductorPort);
@@ -1145,7 +1190,7 @@ class video_encoder{
      */
     public static function encodeFolder(string $sourceFolder, string $destinationFolder, array $inputOptions, array $outputOptions, array $encodeOptions, array $options=[]):bool{
         if(self::issetAndType($options, "preset", "string")){
-            $presetOptions = self::loadPreset($encodeOptions['preset']);
+            $presetOptions = self::loadPreset($options['preset']);
             if(is_array($presetOptions)){
                 $options       = array_merge($presetOptions['folder'],  $options);
                 $inputOptions  = array_merge($presetOptions['inputs'],  $inputOptions);
@@ -1208,8 +1253,8 @@ class video_encoder{
             return false;
         }
 
-        $files = ($options['recursive'] ? files::globRecursive($sourceFolder . "\\", "*.*") : glob($sourceFolder . "\\*"));
-        if(!is_array($files) || empty($files)){
+        $files = self::listFolder($sourceFolder, $options['recursive']);
+        if(empty($files)){
             mklog(3,'FolderEncode: No files found in source folder');
             return false;
         }
@@ -1356,7 +1401,7 @@ class video_encoder{
             $length = 0;
 
             echo "Searching for files...\n";
-            $files = ($recursive ? files::globRecursive($sourceFolder . "\\", "*.*") : glob($sourceFolder . "\\*"));
+            $files = self::listFolder($sourceFolder, $recursive);
 
             foreach($files as $file){
                 if(!file_exists($file) || !in_array(strtolower(pathinfo($file, PATHINFO_EXTENSION)), $videoTypes)){
@@ -1575,11 +1620,11 @@ class video_encoder{
             return false;
         }
 
-        if($startTime === 0){
+        if($startTime !== false && $startTime == 0){
             $startTime = false;
         }
-        if($length === 0){
-            $startTime = false;
+        if($length !== false && $length == 0){
+            $length = false;
         }
 
         if($startTime === false && $length === false){
@@ -1670,7 +1715,7 @@ class video_encoder{
             }
 
             echo "Cutting second part...\n";
-            exec('ffmpeg -ss ' . $nextKeyframeTime . ' -i ' . files::validatePath($inPath,true) . ' -c copy ' . ($subCodec === "mov_text" ? "-c:s mov_text" : "") . ' -loglevel warning ' . files::validatePath($part2path,true) . ' -y');
+            self::runFfmpeg(array_merge(['-ss', (string) $nextKeyframeTime, '-i', $inPath, '-c', 'copy'], ($subCodec === "mov_text" ? ['-c:s', 'mov_text'] : []), ['-loglevel', 'warning', $part2path, '-y']));
             if(!self::isMedia($part2path)){
                 mklog(2,'Failed to cut second part');
                 if(is_file($part1path)){unlink($part1path);}
@@ -1680,20 +1725,22 @@ class video_encoder{
 
             echo "Mixing videos...\n";
 
-            if(!txtrw::mktxt($fileslist, "file '" . str_replace("'","'\''",$part1path) . "'\nfile '" .  str_replace("'","'\''",$part2path) . "'", true)){
+            // Paths in a concat list are relative to the list, which is next to the parts.
+            if(!txtrw::mktxt($fileslist, "file '" . str_replace("'","'\''",basename($part1path)) . "'\nfile '" .  str_replace("'","'\''",basename($part2path)) . "'", true)){
                 mklog(2,'Failed to write fileslist');
                 if(is_file($part1path)){unlink($part1path);}
                 if(is_file($part2path)){unlink($part2path);}
                 return false;
             }
 
-            $command = '-f concat -safe 0 -i ' . files::validatePath($fileslist,true) . ' -i ' . files::validatePath($inPath,true) . ' -map 0 -map_metadata 1 -map_chapters -1 ';
+            $command = ['-f', 'concat', '-safe', '0', '-i', $fileslist, '-i', $inPath, '-map', '0', '-map_metadata', '1', '-map_chapters', '-1'];
         }
         else{
-            $command = '-i ' . files::validatePath($inPath,true) . ' ';
+            $command = ['-i', $inPath];
         }
 
-        $command .= '-c copy ';
+        $command[] = '-c';
+        $command[] = 'copy';
 
         if($length !== false){
             if($length < 0){
@@ -1702,7 +1749,8 @@ class video_encoder{
                         mklog(2,'Failed to find source length');
                         return false;
                     }
-                    $command .= '-to ' . (intval($originalInfo['format']['duration']) - $startTime + $length) . ' ';//Length is negative (original time - start offset - end offset)
+                    $command[] = '-to';
+                    $command[] = (string) (intval($originalInfo['format']['duration']) - $startTime + $length);//Length is negative (original time - start offset - end offset)
                 }
                 else{
                     $info = self::getVideoInfo($inPath);
@@ -1710,16 +1758,18 @@ class video_encoder{
                         mklog(2,'Failed to find source length');
                         return false;
                     }
-                    $command .= '-to ' . (intval($info['format']['duration']) + $length) . ' ';//Length is negative (original time - end offset)
+                    $command[] = '-to';
+                    $command[] = (string) (intval($info['format']['duration']) + $length);//Length is negative (original time - end offset)
                 }
             }
             else{
-                $command .= '-to ' . $length . ' ';
+                $command[] = '-to';
+                $command[] = (string) $length;
             }
         }
 
-        $command .= '-loglevel warning ' . files::validatePath($outPath,true) . ' -y';
-        exec("ffmpeg " . $command);
+        array_push($command, '-loglevel', 'warning', $outPath, '-y');
+        self::runFfmpeg($command);
 
         if($startTime !== false){
             if(is_file($part1path)){unlink($part1path);}
@@ -1755,7 +1805,9 @@ class video_encoder{
         $return = true;
         $somethingHappened = false;
 
-        $files = ($recursive ? files::globRecursive($sourceFolder . "\\", "*.*") : glob($sourceFolder . "\\*"));
+        $sourceFolder = rtrim($sourceFolder, '/\\');
+        $destinationFolder = rtrim($destinationFolder, '/\\');
+        $files = self::listFolder($sourceFolder, $recursive);
         foreach($files as $file){
             if(is_file("temp/video_encoder/stop")){
                 mklog(1,"FolderEncode: Stop file found, stopping");
@@ -1766,7 +1818,8 @@ class video_encoder{
                 continue;
             }
 
-            $outPath = str_replace($sourceFolder, $destinationFolder, $file);
+            $outPath = $destinationFolder . substr($file, strlen($sourceFolder));
+            files::ensureFolder(dirname($outPath));
 
             echo "Cutting " . $file . "\n";
             $somethingHappened = true;
@@ -1809,12 +1862,12 @@ class video_encoder{
             mklog(2, "Video info incomplete");
             return false;
         }
-        $middlePoint = (round(floatval($videoInfo['format']['duration'])) / 2) - 30;
+        $middlePoint = max(0, (round(floatval($videoInfo['format']['duration'])) / 2) - 30);
 
         $origWidth = null;
         $origHeight = null;
-        foreach($videoInfo['streams'] as $stream){
-            if($stream['codec_type'] === "video"){
+        foreach($videoInfo['streams'] ?? [] as $stream){
+            if(($stream['codec_type'] ?? '') === "video" && ($stream['disposition']['attached_pic'] ?? 0) !== 1){
                 $origWidth = $stream['width'];
                 $origHeight = $stream['height'];
                 break;
@@ -1825,11 +1878,7 @@ class video_encoder{
             return false;
         }
 
-        $output = shell_exec(sprintf(
-            'ffmpeg -ss %d -i %s -t 60 -vf cropdetect=round=2 -f null - 2>&1',
-            $middlePoint,
-            escapeshellarg($path)
-        ));
+        $output = self::runFfmpeg(['-ss', (string) (int) $middlePoint, '-i', $path, '-t', '60', '-vf', 'cropdetect=round=2', '-f', 'null', '-'], true);
         if(!$output){
             mklog(2, "Failed to scan video for cropping");
             return false;
@@ -1979,27 +2028,104 @@ class video_encoder{
         return ($worstCrf + $bestCrf) / 2; // safety fallback (clamps should prevent reaching here)
     }
     /**
-     * Given an encoder and speed and targer VMAF, this returns the recommended crf like quality number.
+     * Given an encoder and speed and target VMAF, this returns the recommended crf like quality number.
+     * It uses the average VMAF of the test clips for each quality setting, from files/videoEncoderQuality.json.
      * @param string $encoder The encoder passed to -c:v.
      * @param string $speed The encoders speed preset from video_encoder, not the encoders internal ffmpeg speed.
      * @param float $targetVmaf The target VMAF.
+     * @param int|string $resolution The results to use, by the height they were measured at ("1080" or "2160"), see qualityResolution(). The closest is used if there are none for this height.
      * @return null|float The crf like quality number that is expected to reach the target VMAF on success, null on failure.
      */
-    public static function targetVmafToCrf(string $encoder, string $speed, float $targetVmaf):?float{
-        $vmafs = json::readFile("packages/video_encoder/files/videoEncoderVmafs.json");
-        if(!is_array($vmafs) || !isset($vmafs[$encoder][$speed]) || !is_array($vmafs[$encoder][$speed])){
+    public static function targetVmafToCrf(string $encoder, string $speed, float $targetVmaf, int|string $resolution="1080"):?float{
+        $results = self::qualityResults($encoder, $speed, $resolution);
+        if($results === null){
             return null;
         }
 
-        return round(self::crfForVmaf($vmafs[$encoder][$speed], $targetVmaf), 2);
-    }
+        // VMAF should only go down as the quality number goes up, the odd small rise in the averages (NVENC at its highest
+        // qualities) is evened out so a target is never met by a higher number than a lower one that misses it.
+        $points = [];
+        $lowest = INF;
+        foreach($results as $quality => $result){
+            $lowest = min($lowest, $result['vmaf']);
+            $points[$quality] = $lowest;
+        }
 
+        return round(self::crfForVmaf($points, $targetVmaf), 2);
+    }
+    /**
+     * Estimates the average VMAF, bitrate and encoding speed of a quality setting, between the tested settings it is estimated from the two either side.
+     * These are averages of the test clips, encoded on the test computer, so the bitrate and speed are only a rough guide.
+     * @param string $encoder The encoder passed to -c:v.
+     * @param string $speed The encoders speed preset from video_encoder.
+     * @param float $quality The crf like quality number.
+     * @param int|string $resolution The results to use, see qualityResolution().
+     * @return null|array ['vmaf' => float, 'bitrate' => kilobits per second, 'speed' => times real time], or null if there are no results.
+     */
+    public static function qualityEstimate(string $encoder, string $speed, float $quality, int|string $resolution="1080"):?array{
+        $results = self::qualityResults($encoder, $speed, $resolution);
+        if($results === null){
+            return null;
+        }
+
+        $qualities = array_keys($results);
+        $low = $qualities[0];
+        $high = $qualities[count($qualities) - 1];
+        foreach($qualities as $tested){
+            if($tested <= $quality){
+                $low = $tested;
+            }
+            if($tested >= $quality){
+                $high = $tested;
+                break;
+            }
+        }
+
+        $fraction = ($high == $low) ? 0.0 : ($quality - $low) / ($high - $low);
+        $fraction = min(max($fraction, 0.0), 1.0);
+
+        $estimate = [];
+        foreach(['vmaf', 'bitrate', 'speed'] as $name){
+            if(!isset($results[$low][$name], $results[$high][$name])){
+                return null;
+            }
+            $estimate[$name] = $results[$low][$name] + ($results[$high][$name] - $results[$low][$name]) * $fraction;
+        }
+        return $estimate;
+    }
+    /**
+     * Picks which quality results to use for a video size: the tested resolution closest in number of pixels.
+     * The results are from 16:9 test clips (1920x1080 and 3840x2160), smaller videos use the 1080 results.
+     * @param int $width The width of the encoded video.
+     * @param int $height The height of the encoded video.
+     * @return string The results to use, e.g. "1080".
+     */
+    public static function qualityResolution(int $width, int $height):string{
+        $table = self::qualityTable();
+        $resolutions = $table === null ? [] : array_keys($table);
+        if(empty($resolutions) || $width < 1 || $height < 1){
+            return "1080";
+        }
+
+        $pixels = $width * $height;
+        $best = null;
+        $bestDistance = INF;
+        foreach($resolutions as $resolution){
+            $testedPixels = (int) $resolution * round((int) $resolution * 16 / 9);
+            $distance = abs(log($pixels / $testedPixels));
+            if($distance < $bestDistance){
+                $best = (string) $resolution;
+                $bestDistance = $distance;
+            }
+        }
+        return $best;
+    }
     /**
      * Gets all NVDEC/NVENC capabilities based on card generation.
      * @return null|array The information on success or null on failure.
      */
     public static function nvAllCapabilities():?array{
-        $data = json::readFile("packages/video_encoder/files/nvCapabilities.json");
+        $data = json::readFile(self::filesPath("nvCapabilities.json"));
         if(!is_array($data) || empty($data)){
             return null;
         }
@@ -2052,7 +2178,7 @@ class video_encoder{
      * @return null|array The information on success or null on failure.
      */
     public static function extensionsAndFormats():?array{
-        $data = json::readFile("packages/video_encoder/files/extensionsAndFormats.json");
+        $data = json::readFile(self::filesPath("extensionsAndFormats.json"));
         if(!is_array($data) || empty($data)){
             return null;
         }
@@ -2063,13 +2189,116 @@ class video_encoder{
      * @return null|array The information on success or null on failure.
      */
     public static function videoEncoders():?array{
-        $data = json::readFile("packages/video_encoder/files/videoEncoders.json");
+        $data = json::readFile(self::filesPath("videoEncoders.json"));
         if(!is_array($data) || empty($data)){
             return null;
         }
         return $data;
     }
 
+    /**
+     * The files in a folder, or in it and every folder in it.
+     */
+    private static function listFolder(string $folder, bool $recursive):array{
+        $folder = rtrim($folder, '/\\');
+        $files = $recursive ? files::globRecursive($folder, "*.*") : glob($folder . DIRECTORY_SEPARATOR . "*");
+        return is_array($files) ? $files : [];
+    }
+    /**
+     * Runs ffmpeg with a list of arguments, so nothing needs quoting.
+     * @param bool $captureOutput Return what ffmpeg writes (its log goes to stderr) instead of showing it.
+     * @return string|bool The output when captured, otherwise whether ffmpeg exited with 0.
+     */
+    private static function runFfmpeg(array $args, bool $captureOutput=false):string|bool{
+        $command = array_merge([e_ffmpeg::path("ffmpeg") ?? 'ffmpeg'], $args);
+
+        if(!$captureOutput){
+            $proc = proc_open($command, [['pipe','r'], STDOUT, STDERR], $pipes);
+            if(!is_resource($proc)){
+                mklog(2, "Failed to open ffmpeg process");
+                return false;
+            }
+            fclose($pipes[0]);
+            return proc_close($proc) === 0;
+        }
+
+        $proc = proc_open($command, [['pipe','r'], ['pipe','w'], ['redirect', 1]], $pipes);
+        if(!is_resource($proc)){
+            mklog(2, "Failed to open ffmpeg process");
+            return false;
+        }
+        fclose($pipes[0]);
+        $output = (string) stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        proc_close($proc);
+        return $output;
+    }
+    private static function filesPath(string $file):string{
+        return __DIR__ . DIRECTORY_SEPARATOR . 'files' . DIRECTORY_SEPARATOR . $file;
+    }
+    private static function qualityTable():?array{
+        static $table = false;
+        if($table === false){
+            $data = json::readFile(self::filesPath("videoEncoderQuality.json"));
+            $table = is_array($data) && !empty($data) ? $data : null;
+        }
+        return $table;
+    }
+    /**
+     * The averaged results for an encoder and speed, quality number => ['vmaf', 'bitrate', 'speed'], sorted by quality number.
+     */
+    private static function qualityResults(string $encoder, string $speed, int|string $resolution):?array{
+        $table = self::qualityTable();
+        if($table === null){
+            return null;
+        }
+
+        $resolution = (string) $resolution;
+        if(!isset($table[$resolution])){
+            // The closest tested height.
+            $heights = array_keys($table);
+            usort($heights, fn($a, $b) => abs((int) $a - (int) $resolution) <=> abs((int) $b - (int) $resolution));
+            $resolution = (string) $heights[0];
+        }
+
+        $results = $table[$resolution][$encoder][$speed] ?? null;
+        if(!is_array($results) || empty($results)){
+            return null;
+        }
+
+        $sorted = [];
+        foreach($results as $quality => $result){
+            if(is_numeric($quality) && isset($result['vmaf']) && is_numeric($result['vmaf'])){
+                $sorted[(int) $quality] = $result;
+            }
+        }
+        ksort($sorted);
+        return empty($sorted) ? null : $sorted;
+    }
+    /**
+     * The width and height an output video stream is encoded at, from its resW/resH and the source stream.
+     * @return array [width, height], either can be null when it cannot be worked out.
+     */
+    private static function outputSize(array $stream, ?array $sourceStream):array{
+        $width = (isset($stream['resW']) && is_int($stream['resW']) && $stream['resW'] >= 50) ? $stream['resW'] : null;
+        $height = (isset($stream['resH']) && is_int($stream['resH']) && $stream['resH'] >= 50) ? $stream['resH'] : null;
+        $sourceWidth = (isset($sourceStream['width']) && is_int($sourceStream['width']) && $sourceStream['width'] > 0) ? $sourceStream['width'] : null;
+        $sourceHeight = (isset($sourceStream['height']) && is_int($sourceStream['height']) && $sourceStream['height'] > 0) ? $sourceStream['height'] : null;
+
+        if($width !== null && $height !== null){
+            return [$width, $height];
+        }
+        if($sourceWidth !== null && $sourceHeight !== null){
+            if($width !== null){
+                return [$width, (int) round($width * $sourceHeight / $sourceWidth)];
+            }
+            if($height !== null){
+                return [(int) round($height * $sourceWidth / $sourceHeight), $height];
+            }
+            return [$sourceWidth, $sourceHeight];
+        }
+        return [$width, $height];
+    }
     private static function issetAndType(array $items, int|string $name, string $type, bool $checkEmptyStringAndArray=true):bool{
         $checkList = false;
         if($type === "list"){
@@ -2259,14 +2488,11 @@ class video_encoder{
             mklog(3, "Failed to open ffprobe process");
             return null;
         }
+        fclose($pipes[0]);
 
-        $result = "";
-        $tries = 0;
-        while(!feof($pipes[1]) && $tries < 100){//10 seconds for ffprobe to work
-            $result .= fread($pipes[1], 8192);
-            usleep(100000);
-            $tries++;
-        }
+        // Read everything: stopping early would leave ffprobe stuck writing (e.g. the keyframes of a long video) and proc_close() waiting for it forever.
+        $result = (string) stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
 
         $exitCode = proc_close($proc);
 

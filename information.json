@@ -1,12 +1,24 @@
 {
-    "id_name": "video_encoder",
-    "name": "Video Encoder (Dev)",
-    "version": 46,
+    "id": "video_encoder",
+    "version": "1.47.0",
     "author": "tom",
-    "description": "",
-    "dependencies": {
-        "e_ffmpeg": 6,
-        "math": 4,
-        "conductor_client": 5
-    }
+    "name": "Video Encoder",
+    "dependencies": [
+        {
+            "id": "e_ffmpeg",
+            "min": "1.8.0"
+        },
+        {
+            "id": "conductor_client",
+            "min": "1.6.1"
+        }
+    ],
+    "minCliVersion": "2.6.0",
+    "minPhpVersion": "8.3.0",
+    "operatingSystems": [
+        "windows",
+        "ubuntu"
+    ],
+    "architectures": [],
+    "description": "Encodes video with ffmpeg, picking quality settings from measured VMAF results"
 }
