@@ -142,7 +142,7 @@ Each stream is an array that has to contain at least a type and source.
 - **deleteSource**: Boolean, weather to delete the source after a successful encode.
 - **stopfile**: String, a path to a file that if the file exists, the encode is stopped at the end of the current encode, default of "temp/video_encoder/stop".
 - **filter**: String, a peice of php code thats value/return should be a be a boolean, such as a greater than comparison for a source bitrate, there is a $info variable available which contains the output from nameStreams from getVideoInfo for the input file, uses matchFilter function internally.
-- **conductor**: Array, an array containing an ip and port, if set, encodeFolder will add the encode jobs to the specified conductor server instead of executing the encodes itself.
+- **conductor**: Array, an array containing an ip and port (of the communicator2_server running conductor_server, usually 8090), if set, encodeFolder will add the encode jobs to the specified conductor server instead of executing the encodes itself.
 
 # Settings
 - **presetsPath**: String, default of "videoencoder/presets", specifies the directory to keep presets in.

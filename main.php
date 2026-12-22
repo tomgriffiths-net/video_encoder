@@ -1162,7 +1162,7 @@ class video_encoder{
      * @param int $conductorPort The port the conductor server is running on.
      * @return string|false The conductor job id on success or false on failure.
      */
-    public static function addEncodeToConductor(array $inputs, array $outputs, array $options, string $conductorIp="127.0.0.1", int $conductorPort=8080):string|false{
+    public static function addEncodeToConductor(array $inputs, array $outputs, array $options, string $conductorIp="127.0.0.1", int $conductorPort=8090):string|false{
         $functionString = "video_encoder::encodeVideo(";
         $functionString .= "unserialize(base64_decode(\"" . base64_encode(serialize($inputs)) . "\")),";
         $functionString .= "unserialize(base64_decode(\"" . base64_encode(serialize($outputs)) . "\")),";

@@ -1,6 +1,6 @@
 {
     "id": "video_encoder",
-    "version": "1.47.0",
+    "version": "1.48.0",
     "author": "tom",
     "name": "Video Encoder",
     "dependencies": [
@@ -10,7 +10,7 @@
         },
         {
             "id": "conductor_client",
-            "min": "1.6.1"
+            "min": "2.0.0"
         }
     ],
     "minCliVersion": "2.6.0",
@@ -20,5 +20,5 @@
         "ubuntu"
     ],
     "architectures": [],
-    "description": "Encodes video with ffmpeg, picking quality settings from measured VMAF results"
+    "description": "Uses conductor_client 2.0.0, which talks to conductor_server through communicator2: the default conductor port is now 8090"
 }
