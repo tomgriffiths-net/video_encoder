@@ -17,7 +17,8 @@
     "minPhpVersion": "8.3.0",
     "operatingSystems": [
         "windows",
-        "ubuntu"
+        "ubuntu",
+        "fedora"
     ],
     "architectures": [],
     "description": "Uses conductor_client 2.0.0, which talks to conductor_server through communicator2: the default conductor port is now 8090"
